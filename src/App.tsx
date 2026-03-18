@@ -40,13 +40,19 @@ function App() {
 
   const createMutation = $api.useMutation("post", "/posts", {
     onSuccess: (createdPost, variables) => {
+      // JSONPlaceholder は POST/PUT/DELETE のレスポンスは返すが、サーバー側には永続化されない。
+      // そのため、サンプルでは成功レスポンスを元に React Query のキャッシュを手で更新して UI を同期する。
+      // JSONPlaceholder の作成結果を、一覧・詳細のキャッシュで扱いやすい Post 形にそろえる。
       const nextPost: Post = {
         id: createdPost.id ?? Date.now(),
         ...variables.body,
       };
 
+      // 一覧キャッシュの先頭に追加して、再取得なしで新規作成結果を UI に反映する。
       queryClient.setQueryData<Post[]>(LIST_QUERY_KEY, (current = []) => [nextPost, ...current]);
+      // 詳細キャッシュも埋めて、作成直後に選択された Post の詳細を表示できるようにする。
       queryClient.setQueryData(["get", "/posts/{id}", { params: { path: { id: nextPost.id } } }], nextPost);
+      // 作成直後の Post を選択状態にして、そのまま編集に移れるようにする。
       setSelectedPostId(nextPost.id);
       setMode("edit");
       setNotice(`Post #${nextPost.id} を作成しました。`);
@@ -55,15 +61,19 @@ function App() {
 
   const updateMutation = $api.useMutation("put", "/posts/{id}", {
     onSuccess: (updatedPost, variables) => {
+      // JSONPlaceholder は更新内容を保持しないため、成功後に一覧・詳細キャッシュを自前で置き換える。
+      // 更新レスポンスと送信内容をマージし、画面で使う最新の Post データを作る。
       const nextPost: Post = {
         ...updatedPost,
         ...variables.body,
         id: variables.params.path.id,
       };
 
+      // 一覧キャッシュ内の対象 Post を置き換えて、更新結果を即座に反映する。
       queryClient.setQueryData<Post[]>(LIST_QUERY_KEY, (current = []) =>
         current.map((post) => (post.id === nextPost.id ? nextPost : post)),
       );
+      // 詳細キャッシュも同じ内容で更新し、選択中の詳細表示を最新化する。
       queryClient.setQueryData(["get", "/posts/{id}", { params: { path: { id: nextPost.id } } }], nextPost);
       setNotice(`Post #${nextPost.id} を更新しました。`);
     },
@@ -73,13 +83,17 @@ function App() {
     onSuccess: (_, variables) => {
       const deletedId = variables.params.path.id;
 
+      // JSONPlaceholder では削除しても次回取得結果に反映されないため、キャッシュから明示的に除外する。
+      // 削除済みの Post を一覧キャッシュから除外して、画面から消す。
       queryClient.setQueryData<Post[]>(LIST_QUERY_KEY, (current = []) =>
         current.filter((post) => post.id !== deletedId),
       );
+      // 不要になった詳細キャッシュを消して、古いデータが残らないようにする。
       queryClient.removeQueries({
         queryKey: ["get", "/posts/{id}", { params: { path: { id: deletedId } } }],
       });
 
+      // 削除後に表示できる Post を選び直し、フォームも新規作成モードへ戻す。
       const fallbackPostId =
         queryClient.getQueryData<Post[]>(LIST_QUERY_KEY)?.[0]?.id ?? 1;
 
